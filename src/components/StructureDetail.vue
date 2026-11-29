@@ -40,7 +40,10 @@ const emit = defineEmits([
 ])
 
 const s = computed(() => props.structure)
-const busy = computed(() => props.remainingSeconds > 0)
+// Still busy while the local countdown runs AND, after it hits zero, until the
+// server has actually finalized the build/upgrade (busy_until cleared on the
+// next refresh). Otherwise "Evoluir" would reappear with the stale cost.
+const busy = computed(() => props.remainingSeconds > 0 || !!s.value?.busy_until)
 
 // Local demolish-confirmation state, reset whenever the structure changes.
 const confirming = ref(false)
@@ -195,8 +198,11 @@ function formatTime(totalSeconds) {
 
     <!-- In-progress build/upgrade -->
     <div v-if="busy" class="busy-note">
-      {{ s.busy_kind === 'build' ? 'Construindo' : 'Evoluindo' }}...
-      <strong>{{ formatTime(remainingSeconds) }}</strong>
+      <template v-if="remainingSeconds > 0">
+        {{ s.busy_kind === 'build' ? 'Construindo' : 'Evoluindo' }}...
+        <strong>{{ formatTime(remainingSeconds) }}</strong>
+      </template>
+      <template v-else>Finalizando...</template>
       <template v-if="s.busy_kind === 'upgrade' && s.pending_level">
         (→ nível {{ s.pending_level }})
       </template>

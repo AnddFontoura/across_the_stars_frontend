@@ -98,7 +98,12 @@ async function save() {
 }
 
 async function remove(f) {
-  await store.deleteFleet(f.id)
+  if (!confirm(`Desfazer a frota "${f.name}"? As naves e a energia voltam ao estoque.`)) return
+  const ok = await store.deleteFleet(f.id)
+  if (ok) {
+    // Refunded energy changes the pool shown in the resource bar.
+    await game.refreshBase?.()
+  }
   if (editingId.value === f.id) startNew()
 }
 

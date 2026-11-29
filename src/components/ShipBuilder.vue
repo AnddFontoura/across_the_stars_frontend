@@ -161,7 +161,13 @@ async function save() {
 }
 
 async function removeDesign(id) {
-  await store.remove(id)
+  const d = store.designs.find((x) => x.id === id)
+  if (!confirm(`Remover o modelo "${d?.name ?? ''}"? Todas as naves construídas, em construção e alocadas em frotas desse modelo serão perdidas.`)) return
+  const ok = await store.remove(id)
+  if (!ok) {
+    flash.value = store.error
+    setTimeout(() => (flash.value = null), 3000)
+  }
 }
 
 function formatTime(totalSeconds) {
