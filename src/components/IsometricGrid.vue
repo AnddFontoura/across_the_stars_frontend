@@ -1,5 +1,6 @@
 <script setup>
 import { computed, ref } from 'vue'
+import { createStructureArt } from './isoStructureArt.js'
 
 /**
  * Renders the player's terrain in an isometric ("2.5D") projection.
@@ -68,7 +69,7 @@ const baseBounds = computed(() => {
   const minX = Math.min(...xs) - pad
   const maxX = Math.max(...xs) + pad
   // structures are raised, leave headroom at the top
-  const minY = Math.min(...ys) - pad - 30
+  const minY = Math.min(...ys) - pad - 120
   const maxY = Math.max(...ys) + pad
   return { minX, minY, w: maxX - minX, h: maxY - minY }
 })
@@ -153,6 +154,32 @@ const gridLines = computed(() => {
 
 // Height of the raised block for structures (visual only).
 const BLOCK_H = 14
+
+// Futuristic isometric art for placed structures (plate + building), fitted
+// to each structure's footprint. Rebuilt when the zoom unit changes.
+const art = computed(() => createStructureArt(iso, TILE_W.value, TILE_H.value))
+
+function structureArt(s) {
+  return art.value.shapes(s, {
+    selected: s.id === props.selectedStructureId,
+    busy: isBusy(s),
+  })
+}
+
+// Painter's order: draw structures farther from the viewer first, so tall
+// buildings in front correctly overlap the ones behind them.
+const sortedStructures = computed(() =>
+  [...props.structures].sort(
+    (a, b) => a.x + a.type.width + a.y + a.type.height - (b.x + b.type.width + b.y + b.type.height),
+  ),
+)
+
+function levelPill(s) {
+  const a = art.value.labelAnchor(s)
+  const text = isBusy(s) ? busyLabel(s) : 'Nv ' + s.level
+  const w = text.length * 4 + 6
+  return { x: a.x, y: a.y, w, text }
+}
 
 /**
  * Build the SVG polygons for one structure rendered as an isometric box:
@@ -759,15 +786,11 @@ function busyLabel(s) {
   return (s.busy_kind === 'build' ? '🔨 ' : '⬆ ') + t
 }
 
-// preview polygons for the ghost structure
-const preview = computed(() => {
+// Placement ghost drawn with the real structure art (white rim = selected look).
+const previewArt = computed(() => {
   if (!props.selectedType || !hover.value) return null
-  const fake = {
-    x: hover.value.gx,
-    y: hover.value.gy,
-    type: props.selectedType,
-  }
-  return { ...structurePolys(fake), color: props.selectedType.color }
+  const fake = { x: hover.value.gx, y: hover.value.gy, type: props.selectedType }
+  return art.value.shapes(fake, { selected: true })
 })
 
 // Ghost polygons for the structure currently being dragged to a new spot.
@@ -827,6 +850,18 @@ const rangeRing = computed(() => {
         <stop offset="60%" stop-color="#3d8bff" stop-opacity="0.18" />
         <stop offset="100%" stop-color="#3d8bff" stop-opacity="0" />
       </radialGradient>
+      <!-- Shared shading for the structure art (isoStructureArt.js). -->
+      <linearGradient id="isoCylShade" x1="0" y1="0" x2="1" y2="0">
+        <stop offset="0" stop-color="#000" stop-opacity="0.35" />
+        <stop offset="0.35" stop-color="#fff" stop-opacity="0.22" />
+        <stop offset="0.6" stop-color="#fff" stop-opacity="0" />
+        <stop offset="1" stop-color="#000" stop-opacity="0.4" />
+      </linearGradient>
+      <radialGradient id="isoDomeShine" cx="35%" cy="30%" r="70%">
+        <stop offset="0" stop-color="#fff" stop-opacity="0.7" />
+        <stop offset="0.35" stop-color="#fff" stop-opacity="0.12" />
+        <stop offset="1" stop-color="#000" stop-opacity="0.3" />
+      </radialGradient>
     </defs>
 
     <!-- ground: green grass (terrestrial) or a blue orbital platform (planetary) -->
@@ -877,7 +912,7 @@ const rangeRing = computed(() => {
 
     <!-- placed structures -->
     <g
-      v-for="s in structures"
+      v-for="s in sortedStructures"
       :key="s.id"
       class="structure"
       :class="{ selectable: !selectedType, selected: s.id === selectedStructureId, busy: isBusy(s), movable: !selectedType && !isBusy(s) }"
@@ -887,22 +922,29 @@ const rangeRing = computed(() => {
       @mouseleave="onStructureLeave"
       @touchstart="onStructureTouchStart(s, $event)"
     >
-      <polygon :points="structurePolys(s).left" :fill="shade(s.type.color, 0.35)" />
-      <polygon :points="structurePolys(s).right" :fill="shade(s.type.color, 0.2)" />
-      <polygon
-        :points="structurePolys(s).top"
-        :fill="s.type.color"
-        :stroke="s.id === selectedStructureId ? '#ffffff' : (isBusy(s) ? '#f4c542' : '#00000055')"
-        :stroke-width="s.id === selectedStructureId ? 2 : (isBusy(s) ? 2 : 1)"
-        :stroke-dasharray="isBusy(s) ? '3 2' : null"
-      />
-      <text
-        :x="structurePolys(s).cx"
-        :y="structurePolys(s).cy"
-        text-anchor="middle"
-        dominant-baseline="middle"
-        class="lvl-label"
-      >{{ isBusy(s) ? busyLabel(s) : 'Nv ' + s.level }}</text>
+      <template v-for="(sa, ai) in [structureArt(s)]" :key="ai">
+        <component :is="sh.tag" v-for="(sh, i) in sa.plate" :key="'p' + i" v-bind="sh.attrs" />
+        <g class="building">
+          <component :is="sh.tag" v-for="(sh, i) in sa.building" :key="'b' + i" v-bind="sh.attrs" />
+        </g>
+      </template>
+    </g>
+
+    <!-- level / countdown pills, above every building so none gets hidden -->
+    <g class="lvl-layer">
+      <g v-for="s in sortedStructures" :key="'lvl-' + s.id" class="lvl-pill">
+        <template v-for="(pill, pi) in [levelPill(s)]" :key="pi">
+          <rect
+            :x="pill.x - pill.w / 2"
+            :y="pill.y - 4.5"
+            :width="pill.w"
+            height="9"
+            rx="4.5"
+            :class="{ busy: isBusy(s) }"
+          />
+          <text :x="pill.x" :y="pill.y" text-anchor="middle" dominant-baseline="central" class="lvl-label">{{ pill.text }}</text>
+        </template>
+      </g>
     </g>
 
     <!-- fleet markers (planetary only): small floating platforms, draggable -->
@@ -934,10 +976,9 @@ const rangeRing = computed(() => {
 
     <!-- placement preview (never intercepts pointer events, so the click
          always reaches the ground and places the structure) -->
-    <g v-if="preview" opacity="0.6" style="pointer-events: none">
-      <polygon :points="preview.left" :fill="shade(preview.color, 0.35)" />
-      <polygon :points="preview.right" :fill="shade(preview.color, 0.2)" />
-      <polygon :points="preview.top" :fill="preview.color" stroke="#ffffff" stroke-width="1.5" />
+    <g v-if="previewArt" opacity="0.7" style="pointer-events: none">
+      <component :is="sh.tag" v-for="(sh, i) in previewArt.plate" :key="'pp' + i" v-bind="sh.attrs" />
+      <component :is="sh.tag" v-for="(sh, i) in previewArt.building" :key="'pb' + i" v-bind="sh.attrs" />
     </g>
 
     <!-- move ghost: shows where a dragged structure would land. Green = valid
@@ -1075,13 +1116,28 @@ const rangeRing = computed(() => {
   font-size: 8px;
   pointer-events: none;
 }
-.structure.busy {
-  opacity: 0.7;
+.structure.busy .building {
+  opacity: 0.55;
+}
+.structure.selected .building {
+  filter: drop-shadow(0 0 3px rgba(255, 255, 255, 0.55));
+}
+.lvl-layer,
+.lvl-pill {
+  pointer-events: none;
+}
+.lvl-pill rect {
+  fill: rgba(8, 14, 26, 0.85);
+  stroke: rgba(127, 231, 255, 0.6);
+  stroke-width: 0.6;
+}
+.lvl-pill rect.busy {
+  stroke: #f4c542;
 }
 .lvl-label {
-  font-size: 7px;
+  font-size: 6px;
   font-weight: 700;
-  fill: #04101f;
+  fill: #dff6ff;
   pointer-events: none;
 }
 </style>

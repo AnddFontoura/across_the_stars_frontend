@@ -7,7 +7,12 @@ import { useGameStore } from '../stores/game'
  * Fleet builder: name a fleet, assign a commander, and compose it from ship
  * designs (up to 12 slots x 5000 each). Ships come from available inventory
  * (owned minus reserved by other fleets). Shows live aggregated stats after
- * saving (server-computed). Combat is a later step.
+ * saving (server-computed).
+ *
+ * Formation: stacks sit on a rows x cols grid (row 0 = front line). Stacks
+ * without a chosen cell are auto-placed by role (ballistic front, laser
+ * middle, missile back) with the same rule as the backend; moving one stack
+ * pins the whole layout so it stays exactly as arranged.
  */
 const emit = defineEmits(['close'])
 
@@ -19,6 +24,9 @@ const commanderId = ref(null)
 // designId -> quantity
 const picked = ref({})
 const editingId = ref(null)
+// designId -> chosen formation cell (absent = auto-placed)
+const positions = ref({})
+const selectedStack = ref(null)
 const flash = ref(null)
 
 const CLASS_LABELS = { cruiser: 'Cruzador', battleship: 'Encouraçado', frigate: 'Fragata', fighter: 'Caça' }
@@ -68,6 +76,8 @@ function startNew() {
   name.value = ''
   commanderId.value = null
   picked.value = {}
+  positions.value = {}
+  selectedStack.value = null
 }
 
 function editFleet(f) {
@@ -75,15 +85,133 @@ function editFleet(f) {
   name.value = f.name
   commanderId.value = f.commander_id
   const p = {}
-  for (const s of f.slots) p[s.ship_design_id] = s.quantity
+  const pos = {}
+  for (const s of f.slots) {
+    p[s.ship_design_id] = s.quantity
+    if (!s.position_auto && s.position !== null && s.position !== undefined) pos[s.ship_design_id] = s.position
+  }
   picked.value = p
+  positions.value = pos
+  selectedStack.value = null
+}
+
+// --- formation ---
+const rows = computed(() => store.limits.formation_rows || 3)
+const cols = computed(() => store.limits.formation_cols || 4)
+const ROW_LABELS = ['Frente', 'Meio', 'Retaguarda']
+function rowLabel(r) {
+  if (r === 0) return ROW_LABELS[0]
+  if (r === rows.value - 1) return ROW_LABELS[2]
+  return ROW_LABELS[1]
+}
+const WEAPON_LABELS = { machinegun: 'Balística', laser: 'Laser', missile: 'Míssil' }
+
+function shipInfo(designId) {
+  return store.availableShips.find((s) => s.ship_design_id === Number(designId)) || {}
+}
+
+function preferredRow(weapon) {
+  const last = rows.value - 1
+  if (weapon === 'missile') return last
+  if (weapon === 'laser') return Math.min(1, last)
+  return 0
+}
+
+/** Mirror of App\Services\Formation::assign (explicit cells, then auto by role). */
+const layout = computed(() => {
+  const ids = Object.keys(picked.value).filter((id) => picked.value[id] > 0).map(Number)
+  const size = rows.value * cols.value
+  const taken = new Set()
+  const out = {}
+  for (const id of ids) {
+    const p = positions.value[id]
+    if (p !== undefined && p >= 0 && p < size && !taken.has(p)) {
+      taken.add(p)
+      out[id] = p
+    }
+  }
+  const pending = ids.filter((id) => out[id] === undefined).sort((a, b) => (shipInfo(b).hull || 0) - (shipInfo(a).hull || 0))
+  for (const id of pending) {
+    const pref = preferredRow(shipInfo(id).weapon_type)
+    const order = [pref]
+    for (let d = 1; d < rows.value; d++) {
+      if (pref - d >= 0) order.push(pref - d)
+      if (pref + d < rows.value) order.push(pref + d)
+    }
+    let pos = 0
+    search: for (const r of order) {
+      for (let c = 0; c < cols.value; c++) {
+        if (!taken.has(r * cols.value + c)) {
+          pos = r * cols.value + c
+          break search
+        }
+      }
+    }
+    taken.add(pos)
+    out[id] = pos
+  }
+  return out
+})
+
+const cellOccupant = computed(() => {
+  const m = {}
+  for (const [id, pos] of Object.entries(layout.value)) m[pos] = Number(id)
+  return m
+})
+
+/** Columns for display: back on the left, front on the right (facing the enemy). */
+const formationColumns = computed(() =>
+  [...Array(rows.value).keys()].reverse().map((r) => ({
+    row: r,
+    cells: [...Array(cols.value).keys()].map((c) => r * cols.value + c),
+  })),
+)
+
+function moveStack(designId, cell) {
+  // Pin the current layout, then move (swapping with whoever is there).
+  const pinned = { ...layout.value }
+  const from = pinned[designId]
+  const other = cellOccupant.value[cell]
+  pinned[designId] = cell
+  if (other !== undefined && other !== designId) pinned[other] = from
+  positions.value = pinned
+  selectedStack.value = null
+}
+
+function onCellClick(cell) {
+  const occupant = cellOccupant.value[cell]
+  if (selectedStack.value !== null) {
+    if (occupant === selectedStack.value) selectedStack.value = null
+    else moveStack(selectedStack.value, cell)
+  } else if (occupant !== undefined) {
+    selectedStack.value = occupant
+  }
+}
+
+function onDragStart(designId, e) {
+  e.dataTransfer.setData('text/plain', String(designId))
+  e.dataTransfer.effectAllowed = 'move'
+}
+function onDrop(cell, e) {
+  const id = Number(e.dataTransfer.getData('text/plain'))
+  if (id) moveStack(id, cell)
+}
+
+function autoArrange() {
+  positions.value = {}
+  selectedStack.value = null
 }
 
 async function save() {
   if (!valid.value) return
   const slots = Object.entries(picked.value)
     .filter(([, q]) => q > 0)
-    .map(([id, q]) => ({ ship_design_id: Number(id), quantity: q }))
+    .map(([id, q]) => ({
+      ship_design_id: Number(id),
+      quantity: q,
+      // Only pinned cells are sent; the rest stay auto-placed by the server.
+      position: positions.value[id] !== undefined ? layout.value[id] : null,
+    }))
 
   const payload = { name: name.value.trim(), commander_id: commanderId.value, slots }
   const ok = await store.saveFleet(payload, editingId.value)
@@ -195,6 +323,45 @@ function close() {
               />
             </div>
           </div>
+
+          <template v-if="usedSlots > 0">
+            <h3 class="formation-head">
+              Formação
+              <small class="muted">arraste, ou clique numa pilha e depois na célula de destino</small>
+            </h3>
+            <div class="formation" :style="{ gridTemplateColumns: `repeat(${rows}, 1fr) auto` }">
+              <div v-for="col in formationColumns" :key="col.row" class="f-col">
+                <div class="f-label">{{ rowLabel(col.row) }}</div>
+                <div
+                  v-for="cell in col.cells"
+                  :key="cell"
+                  class="f-cell"
+                  :class="{ filled: cellOccupant[cell] !== undefined, selected: selectedStack !== null && cellOccupant[cell] === selectedStack, target: selectedStack !== null && cellOccupant[cell] !== selectedStack }"
+                  @click="onCellClick(cell)"
+                  @dragover.prevent
+                  @drop.prevent="onDrop(cell, $event)"
+                >
+                  <div
+                    v-if="cellOccupant[cell] !== undefined"
+                    class="f-stack"
+                    draggable="true"
+                    @dragstart="onDragStart(cellOccupant[cell], $event)"
+                  >
+                    <strong>{{ shipInfo(cellOccupant[cell]).name }}</strong>
+                    <small>
+                      {{ qtyFor(cellOccupant[cell]) }}× ·
+                      {{ WEAPON_LABELS[shipInfo(cellOccupant[cell]).weapon_type] || 'Sem arma' }}
+                    </small>
+                  </div>
+                </div>
+              </div>
+              <div class="f-enemy">➜ inimigo</div>
+            </div>
+            <p class="muted f-hint">
+              A frente recebe os tiros primeiro; mísseis inimigos miram a retaguarda.
+              <button class="link" type="button" @click="autoArrange">Auto-organizar</button>
+            </p>
+          </template>
 
           <button class="save" :disabled="!valid" @click="save">
             {{ editingId ? 'Salvar alterações' : 'Criar frota' }}
@@ -314,6 +481,21 @@ function close() {
 .energy-head .stranded { color: #e08a80; }
 .slider { width: 100%; margin: .45rem 0 .2rem; accent-color: #ffd479; }
 .energy-row { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.formation-head { display: flex; flex-direction: column; gap: .15rem; }
+.formation-head small { font-weight: 400; }
+.formation { display: grid; grid-template-columns: repeat(3, 1fr) auto; gap: .35rem; align-items: stretch; }
+.f-col { display: flex; flex-direction: column; gap: .3rem; }
+.f-label { font-size: .65rem; text-transform: uppercase; letter-spacing: .06em; color: #7f93b3; text-align: center; }
+.f-cell { min-height: 44px; border-radius: 8px; border: 1px dashed rgba(120,160,220,.25); background: rgba(120,160,220,.04); cursor: pointer; display: flex; transition: border-color .15s, background .15s; }
+.f-cell.filled { border-style: solid; background: #131c30; }
+.f-cell.target:hover { border-color: #4fc3f7; background: rgba(79,195,247,.1); }
+.f-cell.selected { border-color: #ffd479; box-shadow: 0 0 8px rgba(255,212,121,.4); }
+.f-stack { flex: 1; display: flex; flex-direction: column; justify-content: center; padding: .25rem .4rem; min-width: 0; cursor: grab; }
+.f-stack strong { font-size: .72rem; color: #eaf2ff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.f-stack small { font-size: .64rem; color: #8496b5; }
+.f-enemy { writing-mode: vertical-rl; font-size: .65rem; color: #e08a80; text-align: center; align-self: center; letter-spacing: .1em; }
+.f-hint { margin: .4rem 0 0; }
+.link { background: none; border: none; color: #4fc3f7; cursor: pointer; padding: 0; font-size: .8rem; text-decoration: underline; }
 .fade-enter-active, .fade-leave-active { transition: opacity .3s; }
 .fade-enter-from, .fade-leave-to { opacity: 0; }
 </style>

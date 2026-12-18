@@ -102,7 +102,7 @@ onUnmounted(() => emit('changed'))
 
 <template>
   <div class="modal-backdrop" @click.self="emit('close')">
-  <div class="investigation">
+  <div class="investigation" :class="{ wide: view === 'battle' }">
     <div class="head">
       <h3>
         <template v-if="view === 'list'">Investigação Interplanetária</template>
@@ -220,6 +220,11 @@ onUnmounted(() => emit('changed'))
   border: 1px solid rgba(120, 160, 220, 0.25);
   border-radius: 14px;
   padding: 1.2rem;
+}
+.investigation.wide {
+  width: min(1240px, 96vw);
+  max-width: none;
+  max-height: 96vh;
 }
 .head {
   display: flex;

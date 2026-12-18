@@ -864,10 +864,10 @@ const selectedIsDefense = computed(
     <button
       v-if="battle.hasActive && !showBattle"
       class="resume-fab"
-      title="Voltar à investigação em andamento"
+      :title="battle.active?.is_over ? 'Vitória pendente: resgate as recompensas para liberar uma nova investigação' : 'Voltar à investigação em andamento'"
       @click="openBattle"
     >
-      ⚔ Voltar à instância
+      {{ battle.active?.is_over ? '🏆 Resgatar recompensas' : '⚔ Voltar à instância' }}
     </button>
   </div>
 </template>

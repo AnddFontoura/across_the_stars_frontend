@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="45%" r="75%">
+      <stop offset="0" stop-color="#12263a"/><stop offset="1" stop-color="#0b0f18"/>
+    </radialGradient>
+    <linearGradient id="hull" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#4a7fa0"/><stop offset=".5" stop-color="#d4f1ff"/><stop offset="1" stop-color="#4a7fa0"/>
+    </linearGradient>
+    <linearGradient id="wing" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#9fe0ff"/><stop offset="1" stop-color="#3f7fa8"/>
+    </linearGradient>
+    <radialGradient id="flame" cx="50%" cy="0%" r="100%">
+      <stop offset="0" stop-color="#ffffff"/><stop offset=".4" stop-color="#9fe0ff"/><stop offset="1" stop-color="#9fe0ff" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="128" height="128" rx="16" fill="url(#bg)"/>
+  <g fill="#ffffff" opacity=".5"><circle cx="16" cy="24" r="1"/><circle cx="108" cy="18" r="1.2"/><circle cx="100" cy="100" r=".8"/><circle cx="22" cy="96" r=".8"/></g>
+  <!-- speed lines -->
+  <g stroke="#9fe0ff" stroke-opacity=".25" stroke-width="1.5" stroke-linecap="round"><path d="M30 104 v14 M98 104 v14 M50 110 v10 M78 110 v10"/></g>
+  <!-- engine flame -->
+  <ellipse cx="64" cy="106" rx="6" ry="14" fill="url(#flame)"/>
+  <!-- swept wings -->
+  <path d="M60 52 L22 92 L26 96 L60 82 Z" fill="url(#wing)" stroke="#2c5f80"/>
+  <path d="M68 52 L106 92 L102 96 L68 82 Z" fill="url(#wing)" stroke="#2c5f80"/>
+  <path d="M24 92 L22 84 M104 92 L106 84" stroke="#d4f1ff" stroke-width="2" stroke-linecap="round"/>
+  <!-- fuselage -->
+  <path d="M64 14 C70 30 72 60 70 96 L58 96 C56 60 58 30 64 14 Z" fill="url(#hull)" stroke="#2c5f80"/>
+  <!-- cockpit -->
+  <path d="M64 30 C67 36 67 44 66 48 L62 48 C61 44 61 36 64 30 Z" fill="#0b2a44" stroke="#9fe0ff" stroke-width="1"/>
+  <path d="M63 34 C64 36 64 40 63.5 42" stroke="#ffffff" stroke-opacity=".7" stroke-width="1" fill="none"/>
+  <!-- tail fins -->
+  <path d="M60 86 L52 100 L60 96 Z M68 86 L76 100 L68 96 Z" fill="#3f7fa8" stroke="#2c5f80"/>
+  <!-- generation marker: 1 chevron -->
+  <path d="M60 66 L64 70 L68 66" fill="none" stroke="#0b2a44" stroke-width="2"/>
+  <rect x="1" y="1" width="126" height="126" rx="15" fill="none" stroke="#9fe0ff" stroke-opacity=".45" stroke-width="2"/>
+</svg>
